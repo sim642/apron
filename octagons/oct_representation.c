@@ -270,8 +270,119 @@ void oct_close(oct_internal_t* pr, oct_t* a)
 void oct_minimize(ap_manager_t* man, oct_t* a)
 {
   oct_internal_t* pr = oct_init_from_manager(man,AP_FUNID_MINIMIZE,0);
-  ap_manager_raise_exception(man,AP_EXC_NOT_IMPLEMENTED,pr->funid,
-			     "not implemented");
+  oct_close(pr, a);
+  if (a->closed) {
+    const size_t n2 = a->dim*2;
+    size_t* rep   = malloc(sizeof(size_t)*n2);
+    size_t* next  = malloc(sizeof(size_t)*n2);
+    size_t* first = malloc(sizeof(size_t)*n2);
+    size_t i,j,k,nb;
+    size_t n;
+    bound_t c1,c2;
+    /* compute equivalence classes xi<->xj iff m[i][j]+m[j][i]=0
+       next[i] is the smallest index j>i such that xi<->xj (or -1 at the end)
+       first[i] is the smallest index j such that xi<->xj
+       rep[i] is the last index in the ith equivalence class
+     */
+    /* maybee we could use union-find instead here ? */
+    bound_init(c1); bound_init(c2);
+    nb = 0;
+    for (i=0;i<n2;i++) {
+      for (j=0;j<nb;j++) {
+        bound_add(c1,a->closed[matpos(i,rep[j])],a->closed[matpos(i^1,rep[j]^1)]);
+        if (!bound_cmp_int(c1,0)) {
+          first[i] = first[rep[j]];
+          next[rep[j]] = i;
+          rep[j] = i;
+          goto notnew;
+        }
+      }
+      rep[nb++] = i;
+      first[i] = i;
+    notnew:
+      next[i] = 0;
+    }
+    /* make rep monotonic: rep[i]<rep[j] if i<j */
+    for (j=0,i=0;i<n2;i++) if (!next[i]) rep[j++] = i;
+
+    a->m = hmat_copy(pr,a->closed,a->dim);
+
+    for (i = 0; i < n2; i++) {
+      for (j = 0; j < n2; j++) {
+        if (first[i] == first[j])
+          continue;
+        // TODO: continue if already infty
+        size_t i2 = i ^ 1;
+        size_t j2 = j ^ 1;
+        // TODO: don't calculate these if equiv classes already don't match
+        // bound_add(c2, a->closed[matpos2(i, i2)], a->closed[matpos2(j, j2)]);
+        bound_add(c2, a->closed[matpos2(i, i2)], a->closed[matpos2(j2, j)]);
+        bound_div_2(c2, c2);
+        if (first[i] != first[i2] && first[j] != first[j2] && !bound_cmp(c2, a->closed[matpos2(i, j)]))
+          bound_set_infty(a->m[matpos2(i, j)], 1);
+        else {
+          for (k = 0; k < n2; k++) {
+            if (first[k] == first[i] || first[k] == first[j])
+              continue;
+            bound_add(c2, a->closed[matpos2(i, k)], a->closed[matpos2(k, j)]);
+            if (!bound_cmp(c2, a->closed[matpos2(i, j)]))
+              bound_set_infty(a->m[matpos2(i, j)], 1);
+          }
+        }
+      }
+    }
+
+    hmat_free(pr,a->closed,a->dim);
+    a->closed = NULL;
+
+    /* alloc */
+    /* a->bol = new_n(size_t,n2+1);
+    a->col = new_n(var_t,matsize(cm->n));
+    a->data = new_n(num_t,matsize(cm->n));
+    n = 0;
+    for (i=0;i<n2;i++) {
+      a->bol[i] = n;
+      if (next[i]) {
+        a->col[n] = next[i];
+        num_init_set(a->data+n,cm->c+matpos(next[i]^1,i^1));
+        n++;
+      }
+      else {
+        const var_t ii = i|1;
+        num_div_by_2(&c1,cm->c+matpos(i,i^1));
+        for (j=0;j<=ii;j++) {
+          if (j!=i && (j==first[i] || !next[j])) {
+            const num_t* cij = cm->c+matpos(i,j);
+            if (num_infty(cij)) goto redund;
+            if (j==first[i]) goto noredund;
+            num_div_by_2(&c2,cm->c+matpos(j^1,j));
+            num_add(&c2,&c1,&c2);
+            if ((i^1)!=j && !num_cmp(cij,&c2) &&
+              first[i]!=first[i^1] && first[j]!=first[j^1]) goto redund;
+            for (k=0;k<nb;k++) {
+              const var_t kk = rep[k];
+              if (kk!=i && kk!=j) {
+                num_add(&c2,cm->c+matpos2(i,kk),cm->c+matpos2(kk,j));
+                if (!num_cmp(cij,&c2)) goto redund;
+              }
+            }
+          noredund:
+            a->col[n]  = j;
+            num_init_set(a->data+n,cij);
+            n++;
+          redund:;
+          }
+        }
+      }
+    }
+    a->bol[i] = n; */
+
+    free(rep);
+    free(first);
+    free(next);
+  }
+  // ap_manager_raise_exception(man,AP_EXC_NOT_IMPLEMENTED,pr->funid,
+	// 		     "not implemented");
 }
 
 /* NOT IMPLEMENTED: do nothing */
